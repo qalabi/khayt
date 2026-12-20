@@ -94,6 +94,7 @@ a{color:inherit}
 .rx button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 8px;font-size:12px;display:inline-flex;gap:4px;align-items:center;color:var(--text)}
 .rx button.on{background:var(--gold-soft);border-color:#EBD3A6}
 .rx button:hover{border-color:#D8CFBE}
+.rx .add{border-style:dashed;color:#9AA1AE;padding:2px 7px}
 .thread-link{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:#17756C;font-size:12.5px;padding:4px 0;font-weight:500}
 .thread-link:hover{text-decoration:underline}
 .hl{background:#FFF2C2;border-radius:3px}
@@ -272,7 +273,7 @@ const state = {
   me: { id: localStorage.getItem(LS.uid) || '', name: localStorage.getItem(LS.name) || '' },
   rooms: [], room: null, messages: [], rx: {}, members: [],
   unread: JSON.parse(localStorage.getItem(LS.read) || '{}'),
-  threadRoot: null, showMembers: false, q: '', scopeAll: false, ready: false
+  threadRoot: null, showMembers: false, q: '', scopeAll: false, ready: false, picker: null
 };
 if (!state.me.id) { state.me.id = 'u-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem(LS.uid, state.me.id); }
 
@@ -355,10 +356,17 @@ async function openRoom(id){
   await loadMessages();
 }
 
+function pluralMsgs(n){
+  if (state.lang === 'en') return n === 1 ? 'message' : 'messages';
+  if (n === 1) return 'رسالة';
+  if (n === 2) return 'رسالتان';
+  if (n >= 3 && n <= 10) return 'رسائل';
+  return 'رسالة';
+}
 function updateRoomHeader(){
   const r = roomObj(state.room);
   $('#roomName').textContent = r ? roomLabel(r) : '—';
-  $('#roomSub').textContent = state.messages.length ? `${state.messages.length} ${state.lang === 'ar' ? 'رسالة' : 'messages'}` : '';
+  $('#roomSub').textContent = state.messages.length ? `${state.messages.length} ${pluralMsgs(state.messages.length)}` : '';
   $('#mCount').textContent = state.members.length ? state.members.length : '';
 }
 
@@ -395,8 +403,10 @@ function rxBar(m){
   list.forEach(r => { counts[r.emoji] = (counts[r.emoji] || 0) + 1; });
   const mine = new Set(list.filter(r => r.actor_id === state.me.id).map(r => r.emoji));
   const used = RX.filter(e => counts[e]);
-  const all = [...new Set([...used, ...RX])];
-  return `<div class="rx">${all.map(e => `<button data-rx="${m.id}" data-emoji="${e}" class="${mine.has(e) ? 'on' : ''}">${e}${counts[e] ? `<span>${counts[e]}</span>` : ''}</button>`).join('')}</div>`;
+  const open = state.picker === m.id;
+  const shown = open ? RX : used;
+  const btns = shown.map(e => `<button data-rx="${m.id}" data-emoji="${e}" class="${mine.has(e) ? 'on' : ''}">${e}${counts[e] ? `<span>${counts[e]}</span>` : ''}</button>`).join('');
+  return `<div class="rx">${btns}<button class="add" data-pick="${m.id}" title="+">${open ? '✕' : '＋'}</button></div>`;
 }
 
 function renderStream(){
@@ -436,6 +446,7 @@ function renderStream(){
   host.innerHTML = html;
   host.querySelectorAll('[data-thread]').forEach(b => b.onclick = () => openThread(Number(b.dataset.thread)));
   host.querySelectorAll('[data-rx]').forEach(b => b.onclick = () => toggleRx(Number(b.dataset.rx), b.dataset.emoji));
+  host.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const id = Number(b.dataset.pick); state.picker = state.picker === id ? null : id; renderStream(); });
   const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 220;
   if (nearBottom || !host.dataset.init){ host.scrollTop = host.scrollHeight; host.dataset.init = '1'; }
 }
@@ -461,6 +472,7 @@ function renderThread(){
       <textarea id="replyInput" rows="1" placeholder="${esc(t('replyPh'))}" style="flex:1;border:1px solid var(--line);border-radius:12px;padding:9px 11px;font-size:14px;resize:none;outline:0"></textarea>
       <button class="btn primary" id="replySend">${esc(t('send'))}</button></div>`;
   $('#panelBody').querySelectorAll('[data-rx]').forEach(b => b.onclick = () => toggleRx(Number(b.dataset.rx), b.dataset.emoji));
+  $('#panelBody').querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const id = Number(b.dataset.pick); state.picker = state.picker === id ? null : id; renderThread(); });
   $('#replySend').onclick = () => sendMessage($('#replyInput').value, root.id);
   $('#replyInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendMessage($('#replyInput').value, root.id); } });
 }
@@ -493,10 +505,15 @@ async function loadMembers(){
 async function sendMessage(text, parentId){
   const body = String(text || '').trim();
   if (!body || !state.me.name) return;
-  const { error } = await sb.from('khayt_messages').insert({ room: state.room, author: state.me.name, author_id: state.me.id, body, parent_id: parentId || null });
+  const row = { room: state.room, author: state.me.name, author_id: state.me.id, body, parent_id: parentId || null };
+  const { data, error } = await sb.from('khayt_messages').insert(row).select().single();
   if (error){ toast(t('error')); return; }
   if (parentId) $('#replyInput').value = '';
   else { $('#input').value = ''; autoGrow($('#input')); }
+  if (data && !state.messages.some(m => m.id === data.id)){
+    state.messages.push(data);
+    renderStream(); if (state.threadRoot) renderThread(); updateRoomHeader();
+  }
 }
 
 async function toggleRx(messageId, emoji){
@@ -526,7 +543,6 @@ function subscribe(){
     .on('postgres_changes', { event:'*', schema:'public', table:'khayt_messages' }, payload => onMessageChange(payload))
     .on('postgres_changes', { event:'*', schema:'public', table:'khayt_reactions' }, payload => onReactionChange(payload))
     .on('postgres_changes', { event:'*', schema:'public', table:'khayt_members' }, () => loadMembers())
-    .on('postgres_changes', { event:'*', schema:'public', table:'khayt_rooms' }, () => loadRooms())
     .on('broadcast', { event:'typing' }, ({ payload }) => {
       if (!payload || payload.room !== state.room || payload.id === state.me.id) return;
       $('#typing').textContent = `${payload.name} ${t('typing')}`;
