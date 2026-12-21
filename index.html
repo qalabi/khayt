@@ -359,7 +359,7 @@ async function loadRooms(){
   const { data, error } = await sb.from('khayt_rooms').select('*').order('position');
   if (error) { setConn(false); return; }
   setConn(true);
-  state.rooms = data || [];
+  state.rooms = (data || []).filter(r => !/^forum-/.test(r.id));
   renderRooms();
   if (!state.room && state.rooms[0]) state.room = state.rooms[0].id;
 }
