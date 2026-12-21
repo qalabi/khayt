@@ -53,6 +53,8 @@ a{color:inherit}
 .me b{display:block;font-size:13px;color:#fff;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .me span{font-size:11px;color:#8FA0C0}
 .icon-btn{background:transparent;border:0;color:#9FB0CC;padding:6px;border-radius:8px;display:grid;place-items:center}
+.who .gst{font-size:10px;font-weight:700;color:#8FA0C0;border:1px solid rgba(143,160,192,.45);border-radius:999px;padding:0 6px;margin-inline-start:6px}
+#meBtn{cursor:pointer;border-radius:8px;padding:2px 4px}#meBtn:hover{background:rgba(255,255,255,.06)}
 .icon-btn:hover{background:rgba(255,255,255,.08);color:#fff}
 
 /* ---------- main ---------- */
@@ -183,7 +185,7 @@ html[dir=rtl] .toast{transform:translateX(50%)}
     </div>
     <div class="side-foot">
       <div class="avatar" id="meAv">؟</div>
-      <div class="me"><b id="meName">—</b><span id="meState" data-i18n="you">أنت</span></div>
+      <div class="me" id="meBtn" role="button" tabindex="0" title="ملفي"><b id="meName">—</b><span id="meState" data-i18n="you">أنت</span></div>
       <button class="icon-btn" id="editName" title="edit">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
       </button>
@@ -230,11 +232,9 @@ html[dir=rtl] .toast{transform:translateX(50%)}
 
 <div class="modal" id="nameModal" hidden>
   <div class="card">
-    <h2 data-i18n="welcome">أهلًا بك في خيط</h2>
-    <p data-i18n="welcomeSub">اختر اسمًا يظهر لبقية الأعضاء. لا حاجة لبريد أو كلمة مرور في هذه النسخة.</p>
-    <label for="nameInput" data-i18n="yourName">اسمك</label>
-    <input id="nameInput" maxlength="32" autocomplete="off" placeholder="مثال: سارة">
-    <div class="row"><button class="btn primary" id="saveName" data-i18n="enter">دخول</button></div>
+    <h2>الدخول لحسابك</h2>
+    <p>القراية مفتوحة للكل. عشان تكتب رسالة أو تتفاعل، سجّل دخولك بإيميلك أو بجوجل.</p>
+    <div class="row"><button class="btn primary" id="saveName">دخول / حساب جديد</button></div>
   </div>
 </div>
 
@@ -250,11 +250,14 @@ html[dir=rtl] .toast{transform:translateX(50%)}
 
 <div class="toast" id="toast"></div>
 
+<script src="auth.js?v=1"></script>
 <script type="module">
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
 const CFG = { url:'https://bwsjwluapsvwlrpvdiex.supabase.co', key:'sb_publishable_uO8NzkAgx_l5BPnpuIHIlw_iplUiGKM' };
 const sb = createClient(CFG.url, CFG.key, { realtime: { params: { eventsPerSecond: 10 } } });
+/* تسجيل الدخول: نفس العميل، والجلسة بتتحفظ في المتصفح */
+if (window.KhaytAuth) await window.KhaytAuth.init(sb);
 
 const RX = ['👍','❤️','🔥','💡','✅'];
 const LS = { lang:'khayt-lang', name:'khayt-name', uid:'khayt-uid', read:'khayt-read' };
@@ -285,12 +288,20 @@ const t = k => (I18N[state.lang] && I18N[state.lang][k]) || I18N.ar[k] || k;
 
 const state = {
   lang: localStorage.getItem(LS.lang) === 'en' ? 'en' : 'ar',
-  me: { id: localStorage.getItem(LS.uid) || '', name: localStorage.getItem(LS.name) || '' },
+  me: { id: (window.KhaytAuth && KhaytAuth.user) ? KhaytAuth.user.id : '', name: (window.KhaytAuth && KhaytAuth.displayName) || '' },
   rooms: [], room: null, messages: [], rx: {}, members: [],
   unread: JSON.parse(localStorage.getItem(LS.read) || '{}'),
   threadRoot: null, showMembers: false, q: '', scopeAll: false, ready: false, picker: null
 };
-if (!state.me.id) { state.me.id = 'u-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem(LS.uid, state.me.id); }
+/* الهوية بقت من الحساب مش من المتصفح */
+function syncMe(){
+  state.me.id = KhaytAuth.user ? KhaytAuth.user.id : '';
+  state.me.name = KhaytAuth.displayName || '';
+  const n = document.querySelector('#meName'), a = document.querySelector('#meAv');
+  if (n) n.textContent = state.me.name || (KhaytAuth.user ? '—' : 'زائر');
+  if (a) { a.textContent = state.me.name ? initial(state.me.name) : '؟'; a.style.background = avColor(state.me.name || 'guest'); }
+}
+if (window.KhaytAuth) KhaytAuth.onChange(() => { syncMe(); if (state.ready) { renderStream(); if (state.threadRoot) renderThread(); } });
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -327,10 +338,8 @@ function applyLang(){
 
 async function boot(){
   applyLang();
-  $('#meName').textContent = state.me.name || '—';
-  $('#meAv').textContent = state.me.name ? initial(state.me.name) : '؟';
-  $('#meAv').style.background = avColor(state.me.name || 'x');
-  if (!state.me.name) openNameModal();
+  syncMe();
+  if (!KhaytAuth.session) setTimeout(() => KhaytAuth.open('in'), 400);
   await loadRooms();
   const first = state.rooms[0];
   if (first) await openRoom(first.id);
@@ -455,7 +464,7 @@ function renderStream(){
     html += `<div class="msg ${grouped ? 'grouped' : ''} ${m.author_id === state.me.id ? 'mine' : ''} ${(state.rx[m.id] || []).length ? 'has-rx' : ''}" data-id="${m.id}">
       <div class="av" style="${grouped ? 'visibility:hidden' : `background:${avColor(m.author)}`}">${grouped ? '' : esc(initial(m.author))}</div>
       <div>
-        ${grouped ? '' : `<div class="who"><b>${esc(m.author)}</b><time>${esc(fmtTime(m.created_at))}</time></div>`}
+        ${grouped ? '' : `<div class="who"><b>${esc(m.author)}</b>${m.is_guest ? '<span class="gst">ضيف</span>' : ''}<time>${esc(fmtTime(m.created_at))}</time></div>`}
         <div class="body">${body}</div>
         ${rxBar(m)}
         ${replies ? `<button class="thread-link" data-thread="${m.id}">🧵 ${replies} ${esc(t('replies'))}</button>` : ''}
@@ -527,8 +536,9 @@ async function loadMembers(){
 /* ---------------- actions ---------------- */
 async function sendMessage(text, parentId){
   const body = String(text || '').trim();
-  if (!body || !state.me.name) return;
-  const row = { room: state.room, author: state.me.name, author_id: state.me.id, body, parent_id: parentId || null };
+  if (!body) return;
+  if (!KhaytAuth.require()) return;
+  const row = { room: state.room, author: KhaytAuth.displayName || 'عضو', author_id: KhaytAuth.user.id, user_id: KhaytAuth.user.id, body, parent_id: parentId || null };
   const { data, error } = await sb.from('khayt_messages').insert(row).select().single();
   if (error){ toast(t('error')); return; }
   if (parentId) $('#replyInput').value = '';
@@ -540,10 +550,13 @@ async function sendMessage(text, parentId){
 }
 
 async function toggleRx(messageId, emoji){
+  if (!KhaytAuth.require()) return;
+  const uid = KhaytAuth.user.id;
   const list = state.rx[messageId] || [];
-  const mine = list.find(r => r.emoji === emoji && r.actor_id === state.me.id);
-  if (mine) await sb.from('khayt_reactions').delete().match({ message_id: messageId, emoji, actor_id: state.me.id });
-  else await sb.from('khayt_reactions').insert({ message_id: messageId, emoji, actor_id: state.me.id });
+  const mine = list.find(r => r.emoji === emoji && r.actor_id === uid);
+  if (mine) await sb.from('khayt_reactions').delete().match({ message_id: messageId, emoji, actor_id: uid });
+  else await sb.from('khayt_reactions').insert({ message_id: messageId, emoji, actor_id: uid, user_id: uid });
+  await loadReactions(); renderStream(); if (state.threadRoot) renderThread();
 }
 
 function markRead(room){
@@ -553,8 +566,8 @@ function markRead(room){
 }
 
 async function heartbeat(){
-  if (!state.me.name) return;
-  await sb.from('khayt_members').upsert({ id: state.me.id, name: state.me.name, seen_at: new Date().toISOString() });
+  if (!KhaytAuth.user) return;
+  await sb.from('khayt_members').upsert({ id: KhaytAuth.user.id, name: KhaytAuth.displayName || 'عضو', seen_at: new Date().toISOString() });
   loadMembers();
 }
 
@@ -657,17 +670,10 @@ $('#createRoom').onclick = async () => {
   toast(t('roomCreated'));
   await loadRooms(); openRoom(id);
 };
-function openNameModal(){ $('#nameModal').hidden = false; $('#nameInput').value = state.me.name || ''; setTimeout(()=>$('#nameInput').focus(), 50); }
-$('#saveName').onclick = async () => {
-  const v = $('#nameInput').value.trim().slice(0, 32);
-  if (!v) return;
-  state.me.name = v; localStorage.setItem(LS.name, v);
-  $('#meName').textContent = v; $('#meAv').textContent = initial(v); $('#meAv').style.background = avColor(v);
-  $('#nameModal').hidden = true;
-  await heartbeat();
-  if (!state.room) await loadRooms(), state.rooms[0] && openRoom(state.rooms[0].id);
-};
-$('#nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#saveName').click(); });
+function openNameModal(){ KhaytAuth.open('in'); }
+{ const mb = document.querySelector('#meBtn');
+  if (mb) { mb.onclick = () => KhaytAuth.user ? KhaytAuth.profile() : KhaytAuth.open('in'); mb.onkeydown = e => { if (e.key === 'Enter') mb.click(); }; } }
+$('#saveName').onclick = () => { $('#nameModal').hidden = true; KhaytAuth.open('in'); };
 $('#roomNameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#createRoom').click(); });
 
 boot();
